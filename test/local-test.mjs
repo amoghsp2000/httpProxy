@@ -73,6 +73,14 @@ await test('object postParams -> multipart/form-data', async () => {
   assert.match(d.body, /name="name"\r\n\r\nabc/);
 });
 
+await test('object postParams + JSON Content-Type -> JSON body', async () => {
+  const postParams = { list: ['A'], n: 1, flag: true };
+  const r = await call({ endpoint: `${base}/echo`, postParams, headers: ['content-type: application/json'] });
+  const d = await r.json();
+  assert.equal(d.headers['content-type'], 'application/json');
+  assert.deepEqual(JSON.parse(d.body), postParams);
+});
+
 await test('custom method + object headers', async () => {
   const r = await call({ endpoint: `${base}/echo`, method: 'put', headers: { 'X-A': 'b' }, postParams: 'z' });
   const d = await r.json();

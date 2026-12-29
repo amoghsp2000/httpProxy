@@ -11,7 +11,7 @@ On both platforms the URL is `https://<your-site>/api/proxy`.
 | Field        | Type              | Default  | Meaning |
 |--------------|-------------------|----------|---------|
 | `endpoint`   | string (required) |          | URL to call (http/https only) |
-| `postParams` | string or object  | `null`   | A string is sent as the raw body. An object is sent as `multipart/form-data`, as PHP cURL does with an array. |
+| `postParams` | string or object  | `null`   | A string is sent as the raw body. An object is sent as JSON if `headers` sets a JSON `Content-Type`; otherwise as `multipart/form-data`, as PHP cURL does with an array. |
 | `headers`    | array or object   | `[]`     | `["Name: value", ...]` as in PHP, or `{ "Name": "value" }` |
 | `method`     | string            | `"POST"` | Any HTTP method |
 | `hreturn`    | bool              | `false`  | `true` returns the status line, headers and body together as `application/octet-stream` |
@@ -60,6 +60,7 @@ Redeploy after you change environment variables.
 
 ## Differences from the PHP version
 
+- **Region:** `vercel.json` runs the function in Mumbai (`bom1`), close to the Indian APIs it calls. Change `regions` to move it.
 - **Timeouts:** the code allows 120 s, but the platform stops a function sooner. `vercel.json` sets Vercel to 60 s, the Hobby plan's limit. Netlify's free tier allows less. Requests that take longer than the limit fail.
 - **GET/HEAD bodies:** `fetch` cannot send a body with GET or HEAD, so `postParams` is ignored for those methods.
 - **`hreturn` header names** come back in lowercase.
