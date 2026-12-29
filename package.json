@@ -1,0 +1,13 @@
+{
+  "name": "http-proxy",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Serverless HTTP proxy (port of the PHP curl_request proxy) for Vercel or Netlify",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node test/local-test.mjs"
+  }
+}
