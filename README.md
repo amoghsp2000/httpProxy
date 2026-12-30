@@ -68,7 +68,7 @@ Redeploy after you change environment variables.
 
 ## Differences from the PHP version
 
-- **Region:** `vercel.json` runs the function in Singapore (`sin1`). Change `regions` to move it.
+- **Region:** `vercel.json` runs the function in Mumbai (`bom1`), close to the Indian APIs it calls. Change `regions` to move it.
 - **Timeouts:** the code allows 120 s, but the platform stops a function sooner. `vercel.json` sets Vercel to 60 s, the Hobby plan's limit. Netlify's free tier allows less. Requests that take longer than the limit fail.
 - **GET/HEAD bodies:** `fetch` cannot send a body with GET or HEAD, so `postParams` is ignored for those methods.
 - **`hreturn` header names** come back in lowercase.
