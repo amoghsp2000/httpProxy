@@ -1,6 +1,6 @@
 // Vercel entry point: served at /api/proxy
 import { handleProxy } from '../lib/proxy.mjs';
-import { Agent } from 'undici';
+import { Agent, fetch as undiciFetch } from 'undici';
 
 // Equivalent to CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V4 for hostname resolution.
 const ipv4Dispatcher = new Agent({ connect: { family: 4 } });
@@ -14,7 +14,7 @@ const browserHeaders = {
 };
 
 export function POST(request) {
-  return handleProxy(request, browserHeaders, ipv4Dispatcher);
+  return handleProxy(request, browserHeaders, ipv4Dispatcher, undiciFetch);
 }
 
 export function OPTIONS(request) {

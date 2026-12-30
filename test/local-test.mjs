@@ -71,6 +71,17 @@ await test('Vercel resolves localhost to the IPv4-only upstream', async () => {
   assert.equal((await r.json()).method, 'GET');
 });
 
+await test('Vercel uses fetch compatible with its IPv4 dispatcher', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = () => { throw new Error('global fetch should not be used'); };
+  try {
+    const r = await call({ endpoint: `${base}/echo`, method: 'GET' }, {}, vercelPost);
+    assert.equal(r.status, 200);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 await test('missing endpoint -> 400', async () => {
   const r = await call({});
   assert.equal(r.status, 400);
