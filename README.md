@@ -51,6 +51,7 @@ Without a secret this is an open proxy: anyone who finds the URL can send traffi
 
 - `PROXY_SECRET`: when set, every request must include the header `x-proxy-key: <PROXY_SECRET>`; requests without it get 401.
 - `CORS_ORIGIN` (optional): the value of `Access-Control-Allow-Origin`. The default is `*`. Set it to your site's origin to restrict browser calls, or to an empty value to turn off CORS.
+- `DEFAULT_USER_AGENT` (optional): the `User-Agent` sent when a request's `headers` don't set one. The default is a Chrome on Windows string. A `User-Agent` in `headers` always takes priority.
 
 Redeploy after you change environment variables.
 

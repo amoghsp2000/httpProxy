@@ -88,6 +88,26 @@ await test('custom method + object headers', async () => {
   assert.equal(d.headers['x-a'], 'b');
 });
 
+await test('default User-Agent added when caller sets none', async () => {
+  const d = await (await call({ endpoint: `${base}/echo`, method: 'GET' })).json();
+  assert.match(d.headers['user-agent'], /^Mozilla\/5\.0 .*Chrome\//);
+});
+
+await test("caller's own User-Agent is kept", async () => {
+  const d = await (await call({ endpoint: `${base}/echo`, method: 'GET', headers: ['User-Agent: MyApp/1.0'] })).json();
+  assert.equal(d.headers['user-agent'], 'MyApp/1.0');
+});
+
+await test('DEFAULT_USER_AGENT env overrides the default', async () => {
+  process.env.DEFAULT_USER_AGENT = 'EnvAgent/2.0';
+  try {
+    const d = await (await call({ endpoint: `${base}/echo`, method: 'GET' })).json();
+    assert.equal(d.headers['user-agent'], 'EnvAgent/2.0');
+  } finally {
+    delete process.env.DEFAULT_USER_AGENT;
+  }
+});
+
 await test('GET drops body', async () => {
   const r = await call({ endpoint: `${base}/echo`, method: 'GET', postParams: 'ignored' });
   const d = await r.json();
