@@ -1,6 +1,8 @@
 # HTTP Proxy (Vercel / Netlify)
 
-A serverless JavaScript port of the PHP `curl_request()` proxy. It takes the same JSON input and returns the same kind of output. It deploys free on **Vercel** or **Netlify** with no build step and no dependencies.
+A serverless JavaScript port of the PHP `curl_request()` proxy. It takes the same JSON input and returns the same kind of output. It deploys on **Vercel** or **Netlify** with no build step. Run `npm install` for local use.
+
+Vercel outbound requests use browser-style headers and resolve hostnames to IPv4, equivalent to PHP cURL's `CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V4`. Caller-supplied headers take precedence over the defaults.
 
 On both platforms the URL is `https://<your-site>/api/proxy`.
 

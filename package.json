@@ -9,5 +9,8 @@
   },
   "scripts": {
     "test": "node test/local-test.mjs"
+  },
+  "dependencies": {
+    "undici": "^6.29.2"
   }
 }

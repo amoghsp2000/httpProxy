@@ -3,6 +3,7 @@
 import http from 'node:http';
 import zlib from 'node:zlib';
 import assert from 'node:assert/strict';
+import { POST as vercelPost } from '../api/proxy.mjs';
 import { handleProxy } from '../lib/proxy.mjs';
 
 const upstream = http.createServer((req, res) => {
@@ -28,8 +29,8 @@ const upstream = http.createServer((req, res) => {
 await new Promise((r) => upstream.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${upstream.address().port}`;
 
-const call = (payload, extraHeaders = {}) =>
-  handleProxy(new Request('http://localhost/api/proxy', {
+const call = (payload, extraHeaders = {}, handler = handleProxy) =>
+  handler(new Request('http://localhost/api/proxy', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...extraHeaders },
     body: JSON.stringify(payload),
@@ -40,6 +41,35 @@ async function test(name, fn) {
   try { await fn(); passed++; console.log(`ok   ${name}`); }
   catch (e) { console.log(`FAIL ${name}\n     ${e.message}`); process.exitCode = 1; }
 }
+
+await test('Vercel sends browser fetch headers by default', async () => {
+  const r = await call({ endpoint: `${base}/echo`, method: 'GET' }, {}, vercelPost);
+  const { headers } = await r.json();
+  assert.match(headers['user-agent'], /^Mozilla\/5\.0 .*Firefox\//);
+  assert.equal(headers.accept, '*/*');
+  assert.equal(headers['accept-language'], 'en-US,en;q=0.5');
+  assert.equal(headers['sec-fetch-dest'], 'empty');
+  assert.equal(headers['sec-fetch-mode'], 'cors');
+  assert.equal(headers['sec-fetch-site'], undefined);
+});
+
+await test('Vercel preserves caller headers over browser defaults', async () => {
+  const r = await call({
+    endpoint: `${base}/echo`,
+    headers: ['user-agent: CustomClient', 'Accept: application/json', 'Accept-Language: fr'],
+  }, {}, vercelPost);
+  const { headers } = await r.json();
+  assert.equal(headers['user-agent'], 'CustomClient');
+  assert.equal(headers.accept, 'application/json');
+  assert.equal(headers['accept-language'], 'fr');
+});
+
+await test('Vercel resolves localhost to the IPv4-only upstream', async () => {
+  const endpoint = `${base.replace('127.0.0.1', 'localhost')}/echo`;
+  const r = await call({ endpoint, method: 'GET' }, {}, vercelPost);
+  assert.equal(r.status, 200);
+  assert.equal((await r.json()).method, 'GET');
+});
 
 await test('missing endpoint -> 400', async () => {
   const r = await call({});
