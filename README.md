@@ -37,6 +37,14 @@ const res = await fetch('https://<your-site>/api/proxy', {
 });
 ```
 
+## Paytm dashboard requests
+
+The proxy forwards Paytm's response; it cannot turn a dashboard login into a merchant API credential. In particular, `https://dashboard.paytm.com/api/v4/order/list` currently returns Paytm's `403 Access Denied` response (`Server: AkamaiGHost`) when called from a server, both directly and through this proxy. Changing the proxy's headers or Vercel region by itself does not grant access to that private dashboard endpoint. `https://accounts.paytm.com/login/validate/otp` belongs to the interactive login flow; a GET request to it returns `404 API not found`, and this proxy does not manage a browser login session.
+
+For your own merchant transactions, use Paytm's documented, signed server APIs with your merchant MID and API key. Paytm's [Transaction Status API](https://www.paytmpayments.com/docs/jscheckout-verify-payment/) checks a known order ID. Its [VAN Order List API](https://www.paytmpayments.com/docs/api/order-list-api/) describes listing eligible virtual account orders by date range. Obtain API details from your merchant dashboard's Developer Settings, if your account has access. The proxy can forward a correctly signed request to those endpoints, but it cannot create a valid signature without your merchant credentials. Keep the API key on your server; do not send it to this proxy or commit it to the repository.
+
+If your account only has dashboard login, use Paytm's dashboard export or request API access from Paytm. An OTP or dashboard session cookie is not a substitute for a merchant API key.
+
 ## Securing it (recommended)
 
 Without a secret this is an open proxy: anyone who finds the URL can send traffic through it. Set an environment variable in the Vercel or Netlify dashboard:
@@ -60,7 +68,7 @@ Redeploy after you change environment variables.
 
 ## Differences from the PHP version
 
-- **Region:** `vercel.json` runs the function in Mumbai (`bom1`), close to the Indian APIs it calls. Change `regions` to move it.
+- **Region:** `vercel.json` runs the function in Singapore (`sin1`). Change `regions` to move it.
 - **Timeouts:** the code allows 120 s, but the platform stops a function sooner. `vercel.json` sets Vercel to 60 s, the Hobby plan's limit. Netlify's free tier allows less. Requests that take longer than the limit fail.
 - **GET/HEAD bodies:** `fetch` cannot send a body with GET or HEAD, so `postParams` is ignored for those methods.
 - **`hreturn` header names** come back in lowercase.
