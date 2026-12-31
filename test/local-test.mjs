@@ -4,7 +4,7 @@ import http from 'node:http';
 import dns from 'node:dns';
 import zlib from 'node:zlib';
 import assert from 'node:assert/strict';
-import { POST as vercelPost, browserHeaders } from '../api/proxy.mjs';
+import { POST as vercelPost } from '../api/proxy.mjs';
 import { handleProxy, isPublicIPv4 } from '../lib/proxy.mjs';
 import worker from '../worker.mjs';
 import { nodeFetch, publicIPv4Dispatcher } from '../lib/node-outbound.mjs';
@@ -32,9 +32,9 @@ const upstream = http.createServer((req, res) => {
 await new Promise((r) => upstream.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${upstream.address().port}`;
 const publicBase = 'https://api.example.com';
-const localFetch = (url, options) => fetch(new URL(url.pathname + url.search, base), options);
-const localHandler = (request) => handleProxy(request, {}, undefined, localFetch);
-const browserHandler = (request) => handleProxy(request, browserHeaders, undefined, localFetch);
+// Use the same HTTP client as Vercel, Netlify and the standalone server.
+const localFetch = (url, options) => nodeFetch(new URL(url.pathname + url.search, base), options);
+const localHandler = (request) => handleProxy(request, {}, publicIPv4Dispatcher, localFetch);
 
 const call = (payload, extraHeaders = {}, handler = localHandler) =>
   handler(new Request('http://localhost/api/proxy', {
@@ -49,26 +49,45 @@ async function test(name, fn) {
   catch (e) { console.log(`FAIL ${name}\n     ${e.message}`); process.exitCode = 1; }
 }
 
-await test('Vercel sends browser fetch headers by default', async () => {
-  const r = await call({ endpoint: `${base}/echo`, method: 'GET' }, {}, browserHandler);
-  const { headers } = await r.json();
+function assertBrowserHeaders(headers) {
   assert.match(headers['user-agent'], /^Mozilla\/5\.0 .*Firefox\//);
   assert.equal(headers.accept, '*/*');
   assert.equal(headers['accept-language'], 'en-US,en;q=0.5');
   assert.equal(headers['sec-fetch-dest'], 'empty');
   assert.equal(headers['sec-fetch-mode'], 'cors');
   assert.equal(headers['sec-fetch-site'], undefined);
+}
+
+await test('outbound GET and POST include browser defaults', async () => {
+  for (const method of ['GET', 'POST']) {
+    const r = await call({ endpoint: `${base}/echo`, method });
+    assertBrowserHeaders((await r.json()).headers);
+  }
 });
 
-await test('Vercel preserves caller headers over browser defaults', async () => {
+await test('header lists override browser defaults and missing values are filled in', async () => {
   const r = await call({
     endpoint: `${base}/echo`,
     headers: ['user-agent: CustomClient', 'Accept: application/json', 'Accept-Language: fr'],
-  }, {}, browserHandler);
+  });
   const { headers } = await r.json();
   assert.equal(headers['user-agent'], 'CustomClient');
   assert.equal(headers.accept, 'application/json');
   assert.equal(headers['accept-language'], 'fr');
+  assert.equal(headers['sec-fetch-dest'], 'empty');
+  assert.equal(headers['sec-fetch-mode'], 'cors');
+});
+
+await test('mixed-case object headers survive the Node transport', async () => {
+  const r = await call({
+    endpoint: `${base}/echo`,
+    headers: { 'sEc-Fetch-MoDe': 'same-origin', 'Sec-Fetch-Dest': 'image', ACCEPT: 'image/png' },
+  });
+  const { headers } = await r.json();
+  assert.equal(headers['sec-fetch-mode'], 'same-origin');
+  assert.equal(headers['sec-fetch-dest'], 'image');
+  assert.equal(headers.accept, 'image/png');
+  assert.equal(headers['accept-language'], 'en-US,en;q=0.5');
 });
 
 await test('Vercel rejects private destination before fetch', async () => {
@@ -121,11 +140,6 @@ await test('custom method + object headers', async () => {
   const d = await r.json();
   assert.equal(d.method, 'PUT');
   assert.equal(d.headers['x-a'], 'b');
-});
-
-await test('default User-Agent added when caller sets none', async () => {
-  const d = await (await call({ endpoint: `${base}/echo`, method: 'GET' })).json();
-  assert.match(d.headers['user-agent'], /^Mozilla\/5\.0 .*Chrome\//);
 });
 
 await test("caller's own User-Agent is kept", async () => {
@@ -255,7 +269,7 @@ await test('Worker accepts POST without a proxy key', async () => {
   assert.equal(response.status, 400);
   assert.deepEqual(await response.json(), { error: 'Endpoint is required' });
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => Response.json({ ok: true });
+  globalThis.fetch = async (_url, { headers }) => Response.json(Object.fromEntries(headers));
   try {
     const publicRequest = new Request('https://cloud.thinklabs.pro/api/proxy', {
       method: 'POST',
@@ -264,7 +278,16 @@ await test('Worker accepts POST without a proxy key', async () => {
     });
     const result = await worker.fetch(publicRequest, { PROXY_SECRET: 'old-binding' });
     assert.equal(result.status, 200);
-    assert.deepEqual(await result.json(), { ok: true });
+    assertBrowserHeaders(await result.json());
+    const custom = await call({
+      endpoint: publicBase,
+      headers: { 'Accept-Language': 'es', 'sec-fetch-mode': 'same-origin' },
+    }, {}, (req) => worker.fetch(req, { DEFAULT_USER_AGENT: 'WorkerAgent/1.0' }));
+    const headers = await custom.json();
+    assert.equal(headers['user-agent'], 'WorkerAgent/1.0');
+    assert.equal(headers['accept-language'], 'es');
+    assert.equal(headers['sec-fetch-mode'], 'same-origin');
+    assert.equal(headers['sec-fetch-dest'], 'empty');
   } finally {
     globalThis.fetch = originalFetch;
   }

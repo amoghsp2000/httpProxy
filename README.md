@@ -2,7 +2,9 @@
 
 A serverless JavaScript port of the PHP `curl_request()` proxy. It takes the same JSON input and returns the same kind of output. It deploys on **Cloudflare Workers**, **Vercel**, or **Netlify**. Run `npm install` for local use.
 
-Vercel outbound requests use browser-style headers and resolve hostnames to IPv4, equivalent to PHP cURL's `CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V4`. Caller-supplied headers take precedence over the defaults.
+Vercel, Netlify, Cloudflare Workers and the standalone Node.js server use the same outbound defaults. The proxy fills in missing `User-Agent` (Firefox on Windows), `Accept` (`*/*`), `Accept-Language` (`en-US,en;q=0.5`), `Sec-Fetch-Dest` (`empty`) and `Sec-Fetch-Mode` (`cors`) headers. Values in the JSON `headers` field take precedence regardless of capitalization. Upstream services can still enforce authentication, access policies and rate limits.
+
+Node.js deployments resolve hostnames to IPv4, equivalent to PHP cURL's `CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V4`.
 
 On all three platforms the URL is `https://<your-site>/api/proxy`.
 
@@ -53,7 +55,7 @@ The Cloudflare Worker accepts requests without a proxy key. Vercel and Netlify r
 
 - `PROXY_SECRET` (Vercel and Netlify only): when set, callers must include `x-proxy-key: <PROXY_SECRET>`; requests without it get 401. The Cloudflare Worker ignores this binding, including one left from an earlier deployment.
 - `CORS_ORIGIN` (optional): the value of `Access-Control-Allow-Origin`. The default is `*`. Set it to your site's origin to restrict browser calls, or to an empty value to turn off CORS.
-- `DEFAULT_USER_AGENT` (optional): the `User-Agent` sent when a request's `headers` don't set one. The default is a Chrome on Windows string. A `User-Agent` in `headers` always takes priority.
+- `DEFAULT_USER_AGENT` (optional) overrides the default user agent when the caller omits `User-Agent` from `headers`.
 - `PROXY_ALLOWED_HOSTS` (optional): comma-separated exact hostnames or `*.example.com` subdomain patterns. When set, other destinations return 403. Do not include URL schemes or ports.
 
 The proxy only accepts HTTP and HTTPS destinations, rejects IP literals and local names, and never follows redirects. Node deployments also reject non-public IPv4 DNS answers when the outbound socket connects. Cloudflare Workers [block private and internal DNS targets at the edge](https://developers.cloudflare.com/workers/runtime-apis/fetch/). CORS controls browser access and does not authenticate callers.
