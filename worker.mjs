@@ -9,10 +9,12 @@ export default {
     if (path !== '/api/proxy') {
       return Response.json({ error: 'Not found' }, { status: 404 });
     }
-    // A deployed Worker must never become a public open proxy by accident.
-    if (!env.PROXY_SECRET && request.method === 'POST') {
-      return Response.json({ error: 'Proxy secret is not configured' }, { status: 503 });
-    }
-    return handleProxy(request, {}, undefined, fetch, env);
+    // Keep the Worker public even if an old PROXY_SECRET binding still exists.
+    const proxyEnv = {
+      CORS_ORIGIN: env.CORS_ORIGIN,
+      DEFAULT_USER_AGENT: env.DEFAULT_USER_AGENT,
+      PROXY_ALLOWED_HOSTS: env.PROXY_ALLOWED_HOSTS,
+    };
+    return handleProxy(request, {}, undefined, fetch, proxyEnv);
   },
 };

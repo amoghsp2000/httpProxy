@@ -34,7 +34,7 @@ curl -X POST https://<your-site>/api/proxy \
 ```js
 const res = await fetch('https://<your-site>/api/proxy', {
   method: 'POST',
-  headers: { 'Content-Type': 'application/json', 'x-proxy-key': 'YOUR_SECRET' },
+  headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({ endpoint: 'https://api.example.com/data', method: 'GET' }),
 });
 ```
@@ -49,23 +49,23 @@ If your account only has dashboard login, use Paytm's dashboard export or reques
 
 ## Securing it (recommended)
 
-On Cloudflare Workers, `PROXY_SECRET` is required; without it, `POST /api/proxy` returns 503. On Vercel and Netlify it remains optional for compatibility, but set it before exposing the proxy publicly. Configure these as runtime environment variables or Worker bindings:
+The Cloudflare Worker accepts requests without a proxy key. Vercel and Netlify retain their existing optional `PROXY_SECRET` authentication. Configure the following settings as runtime environment variables or Worker bindings when needed:
 
-- `PROXY_SECRET`: when set, every request must include the header `x-proxy-key: <PROXY_SECRET>`; requests without it get 401.
+- `PROXY_SECRET` (Vercel and Netlify only): when set, callers must include `x-proxy-key: <PROXY_SECRET>`; requests without it get 401. The Cloudflare Worker ignores this binding, including one left from an earlier deployment.
 - `CORS_ORIGIN` (optional): the value of `Access-Control-Allow-Origin`. The default is `*`. Set it to your site's origin to restrict browser calls, or to an empty value to turn off CORS.
 - `DEFAULT_USER_AGENT` (optional): the `User-Agent` sent when a request's `headers` don't set one. The default is a Chrome on Windows string. A `User-Agent` in `headers` always takes priority.
 - `PROXY_ALLOWED_HOSTS` (optional): comma-separated exact hostnames or `*.example.com` subdomain patterns. When set, other destinations return 403. Do not include URL schemes or ports.
 
-The proxy only accepts HTTP and HTTPS destinations, rejects IP literals and local names, and never follows redirects. Node deployments also reject non-public IPv4 DNS answers when the outbound socket connects. Cloudflare Workers [block private and internal DNS targets at the edge](https://developers.cloudflare.com/workers/runtime-apis/fetch/). CORS controls browser access; `PROXY_SECRET` controls authentication.
+The proxy only accepts HTTP and HTTPS destinations, rejects IP literals and local names, and never follows redirects. Node deployments also reject non-public IPv4 DNS answers when the outbound socket connects. Cloudflare Workers [block private and internal DNS targets at the edge](https://developers.cloudflare.com/workers/runtime-apis/fetch/). CORS controls browser access and does not authenticate callers.
 
 ## Deploy to Cloudflare Workers
 
 1. In `wrangler.toml`, set `name` to the **exact name of the Worker already attached to `cloud.thinklabs.pro`**. Deploying a different name creates another Worker and does not update the existing domain. The `main` entry points to `worker.mjs`; the Worker handles `/api/proxy` and `GET /health` itself. Leave the existing custom domain attached to that Worker.
-2. Set a secret in the Worker under **Settings → Variables and Secrets**, or run `npx wrangler secret put PROXY_SECRET`. Set `PROXY_ALLOWED_HOSTS` and `CORS_ORIGIN` there if needed. Runtime secrets do not belong in `wrangler.toml`.
+2. No proxy secret is needed. If a `PROXY_SECRET` binding exists from an earlier deployment, remove it from the Worker's **Settings → Variables and Secrets**. Set `PROXY_ALLOWED_HOSTS` and `CORS_ORIGIN` there if needed.
 3. For Cloudflare Workers Builds connected to this repository, use **Root directory:** `/` (repository root), **Build command:** blank, **Deploy command:** `npx wrangler deploy`. Dependency installation is automatic. The Cloudflare project must be a **Worker**, not a Pages static site with `public` as its output directory. For a manual deploy, run `npm install` then `npx wrangler deploy` from the repository root.
-4. Check `GET https://cloud.thinklabs.pro/health` for `{"status":"ok"}`. `GET /api/proxy` returns 405; send the documented JSON as `POST /api/proxy` with `x-proxy-key`.
+4. Check `GET https://cloud.thinklabs.pro/health` for `{"status":"ok"}`. `GET /api/proxy` returns 405; send the documented JSON as `POST /api/proxy` without a proxy key.
 
-For local testing, put `PROXY_SECRET=...` in an untracked `.dev.vars` file and run `npm run worker:dev`; `npm run worker:check` bundles the Worker without deploying. The local script disables Wrangler's automatic `.env` loading so unrelated project credentials are not injected into the Worker.
+For local testing, run `npm run worker:dev`; `npm run worker:check` bundles the Worker without deploying. The local script disables Wrangler's automatic `.env` loading so unrelated project credentials are not injected into the Worker.
 
 Redeploy after you change environment variables.
 

@@ -234,7 +234,7 @@ await test('OPTIONS preflight', async () => {
 });
 
 await test('Worker routes health and proxy methods', async () => {
-  const env = { PROXY_SECRET: 'worker-secret', CORS_ORIGIN: 'https://app.example.com' };
+  const env = { CORS_ORIGIN: 'https://app.example.com' };
   const health = await worker.fetch(new Request('https://cloud.thinklabs.pro/health'), env);
   assert.equal(health.status, 200);
   assert.deepEqual(await health.json(), { status: 'ok' });
@@ -245,17 +245,29 @@ await test('Worker routes health and proxy methods', async () => {
   assert.equal(preflight.headers.get('access-control-allow-origin'), env.CORS_ORIGIN);
 });
 
-await test('Worker requires configured secret and authenticates POST', async () => {
-  const request = (key) => new Request('https://cloud.thinklabs.pro/api/proxy', {
+await test('Worker accepts POST without a proxy key', async () => {
+  const request = () => new Request('https://cloud.thinklabs.pro/api/proxy', {
     method: 'POST',
-    headers: { 'content-type': 'application/json', ...(key ? { 'x-proxy-key': key } : {}) },
+    headers: { 'content-type': 'application/json' },
     body: '{}',
   });
-  assert.equal((await worker.fetch(request(), {})).status, 503);
-  assert.equal((await worker.fetch(request(), { PROXY_SECRET: 'worker-secret' })).status, 401);
-  const response = await worker.fetch(request('worker-secret'), { PROXY_SECRET: 'worker-secret' });
+  const response = await worker.fetch(request(), { PROXY_SECRET: 'old-binding' });
   assert.equal(response.status, 400);
   assert.deepEqual(await response.json(), { error: 'Endpoint is required' });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({ ok: true });
+  try {
+    const publicRequest = new Request('https://cloud.thinklabs.pro/api/proxy', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ endpoint: 'https://api.example.com/', method: 'GET' }),
+    });
+    const result = await worker.fetch(publicRequest, { PROXY_SECRET: 'old-binding' });
+    assert.equal(result.status, 200);
+    assert.deepEqual(await result.json(), { ok: true });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 upstream.close();
