@@ -8,6 +8,7 @@
     "node": ">=20"
   },
   "scripts": {
+    "start": "node server.mjs",
     "test": "node test/local-test.mjs",
     "worker:dev": "CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false wrangler dev --local",
     "worker:check": "wrangler deploy --dry-run"

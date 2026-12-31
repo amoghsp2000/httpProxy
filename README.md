@@ -81,6 +81,10 @@ Redeploy after you change environment variables.
    Or use the CLI from this folder: `npx netlify-cli deploy --prod`.
 2. Add `PROXY_SECRET` under **Site configuration → Environment variables**, then redeploy.
 
+## Self-host on Node.js
+
+Run `npm ci --omit=dev` and `npm start` with Node.js 20 or newer. The server listens on `127.0.0.1:8800` by default; set `PORT` to change it. Put a reverse proxy such as Caddy in front for HTTPS. It serves `GET /health` and `POST /api/proxy`, and accepts requests without a proxy key. The same destination restrictions and DNS checks used by Vercel and Netlify apply.
+
 ## Differences from the PHP version
 
 - **Region:** `vercel.json` runs the function in Mumbai (`bom1`), close to the Indian APIs it calls. Change `regions` to move it.
@@ -96,4 +100,5 @@ Redeploy after you change environment variables.
 - `api/proxy.mjs`: Vercel function
 - `netlify/functions/proxy.mjs`: Netlify function
 - `worker.mjs` and `wrangler.toml`: Cloudflare Worker and deployment configuration
+- `server.mjs`: standalone Node.js server for self-hosting
 - `test/local-test.mjs`: local tests (`npm test`), which run against a local server
