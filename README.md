@@ -1,10 +1,10 @@
-# HTTP Proxy (Vercel / Netlify)
+# HTTP Proxy (Cloudflare Workers / Vercel / Netlify)
 
-A serverless JavaScript port of the PHP `curl_request()` proxy. It takes the same JSON input and returns the same kind of output. It deploys on **Vercel** or **Netlify** with no build step. Run `npm install` for local use.
+A serverless JavaScript port of the PHP `curl_request()` proxy. It takes the same JSON input and returns the same kind of output. It deploys on **Cloudflare Workers**, **Vercel**, or **Netlify**. Run `npm install` for local use.
 
 Vercel outbound requests use browser-style headers and resolve hostnames to IPv4, equivalent to PHP cURL's `CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V4`. Caller-supplied headers take precedence over the defaults.
 
-On both platforms the URL is `https://<your-site>/api/proxy`.
+On all three platforms the URL is `https://<your-site>/api/proxy`.
 
 ## Request
 
@@ -49,11 +49,23 @@ If your account only has dashboard login, use Paytm's dashboard export or reques
 
 ## Securing it (recommended)
 
-Without a secret this is an open proxy: anyone who finds the URL can send traffic through it. Set an environment variable in the Vercel or Netlify dashboard:
+On Cloudflare Workers, `PROXY_SECRET` is required; without it, `POST /api/proxy` returns 503. On Vercel and Netlify it remains optional for compatibility, but set it before exposing the proxy publicly. Configure these as runtime environment variables or Worker bindings:
 
 - `PROXY_SECRET`: when set, every request must include the header `x-proxy-key: <PROXY_SECRET>`; requests without it get 401.
 - `CORS_ORIGIN` (optional): the value of `Access-Control-Allow-Origin`. The default is `*`. Set it to your site's origin to restrict browser calls, or to an empty value to turn off CORS.
 - `DEFAULT_USER_AGENT` (optional): the `User-Agent` sent when a request's `headers` don't set one. The default is a Chrome on Windows string. A `User-Agent` in `headers` always takes priority.
+- `PROXY_ALLOWED_HOSTS` (optional): comma-separated exact hostnames or `*.example.com` subdomain patterns. When set, other destinations return 403. Do not include URL schemes or ports.
+
+The proxy only accepts HTTP and HTTPS destinations, rejects IP literals and local names, and never follows redirects. Node deployments also reject non-public IPv4 DNS answers when the outbound socket connects. Cloudflare Workers [block private and internal DNS targets at the edge](https://developers.cloudflare.com/workers/runtime-apis/fetch/). CORS controls browser access; `PROXY_SECRET` controls authentication.
+
+## Deploy to Cloudflare Workers
+
+1. In `wrangler.toml`, set `name` to the **exact name of the Worker already attached to `cloud.thinklabs.pro`**. Deploying a different name creates another Worker and does not update the existing domain. The `main` entry points to `worker.mjs`; the Worker handles `/api/proxy` and `GET /health` itself. Leave the existing custom domain attached to that Worker.
+2. Set a secret in the Worker under **Settings → Variables and Secrets**, or run `npx wrangler secret put PROXY_SECRET`. Set `PROXY_ALLOWED_HOSTS` and `CORS_ORIGIN` there if needed. Runtime secrets do not belong in `wrangler.toml`.
+3. For Cloudflare Workers Builds connected to this repository, use **Root directory:** `/` (repository root), **Build command:** blank, **Deploy command:** `npx wrangler deploy`. Dependency installation is automatic. The Cloudflare project must be a **Worker**, not a Pages static site with `public` as its output directory. For a manual deploy, run `npm install` then `npx wrangler deploy` from the repository root.
+4. Check `GET https://cloud.thinklabs.pro/health` for `{"status":"ok"}`. `GET /api/proxy` returns 405; send the documented JSON as `POST /api/proxy` with `x-proxy-key`.
+
+For local testing, put `PROXY_SECRET=...` in an untracked `.dev.vars` file and run `npm run worker:dev`; `npm run worker:check` bundles the Worker without deploying. The local script disables Wrangler's automatic `.env` loading so unrelated project credentials are not injected into the Worker.
 
 Redeploy after you change environment variables.
 
@@ -79,7 +91,9 @@ Redeploy after you change environment variables.
 
 ## Files
 
-- `lib/proxy.mjs`: the proxy logic, shared by both platforms
+- `lib/proxy.mjs`: the proxy logic, shared by all platforms
+- `lib/node-outbound.mjs`: public IPv4 DNS enforcement for Node deployments
 - `api/proxy.mjs`: Vercel function
 - `netlify/functions/proxy.mjs`: Netlify function
+- `worker.mjs` and `wrangler.toml`: Cloudflare Worker and deployment configuration
 - `test/local-test.mjs`: local tests (`npm test`), which run against a local server

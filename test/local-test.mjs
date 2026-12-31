@@ -1,10 +1,13 @@
 // Local test: starts a small upstream server and calls handleProxy directly.
 // Run with: npm test
 import http from 'node:http';
+import dns from 'node:dns';
 import zlib from 'node:zlib';
 import assert from 'node:assert/strict';
-import { POST as vercelPost } from '../api/proxy.mjs';
-import { handleProxy } from '../lib/proxy.mjs';
+import { POST as vercelPost, browserHeaders } from '../api/proxy.mjs';
+import { handleProxy, isPublicIPv4 } from '../lib/proxy.mjs';
+import worker from '../worker.mjs';
+import { nodeFetch, publicIPv4Dispatcher } from '../lib/node-outbound.mjs';
 
 const upstream = http.createServer((req, res) => {
   let body = '';
@@ -28,12 +31,16 @@ const upstream = http.createServer((req, res) => {
 
 await new Promise((r) => upstream.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${upstream.address().port}`;
+const publicBase = 'https://api.example.com';
+const localFetch = (url, options) => fetch(new URL(url.pathname + url.search, base), options);
+const localHandler = (request) => handleProxy(request, {}, undefined, localFetch);
+const browserHandler = (request) => handleProxy(request, browserHeaders, undefined, localFetch);
 
-const call = (payload, extraHeaders = {}, handler = handleProxy) =>
+const call = (payload, extraHeaders = {}, handler = localHandler) =>
   handler(new Request('http://localhost/api/proxy', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...extraHeaders },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ ...payload, endpoint: payload.endpoint?.replace(base, publicBase) }),
   }));
 
 let passed = 0;
@@ -43,7 +50,7 @@ async function test(name, fn) {
 }
 
 await test('Vercel sends browser fetch headers by default', async () => {
-  const r = await call({ endpoint: `${base}/echo`, method: 'GET' }, {}, vercelPost);
+  const r = await call({ endpoint: `${base}/echo`, method: 'GET' }, {}, browserHandler);
   const { headers } = await r.json();
   assert.match(headers['user-agent'], /^Mozilla\/5\.0 .*Firefox\//);
   assert.equal(headers.accept, '*/*');
@@ -57,29 +64,16 @@ await test('Vercel preserves caller headers over browser defaults', async () => 
   const r = await call({
     endpoint: `${base}/echo`,
     headers: ['user-agent: CustomClient', 'Accept: application/json', 'Accept-Language: fr'],
-  }, {}, vercelPost);
+  }, {}, browserHandler);
   const { headers } = await r.json();
   assert.equal(headers['user-agent'], 'CustomClient');
   assert.equal(headers.accept, 'application/json');
   assert.equal(headers['accept-language'], 'fr');
 });
 
-await test('Vercel resolves localhost to the IPv4-only upstream', async () => {
-  const endpoint = `${base.replace('127.0.0.1', 'localhost')}/echo`;
-  const r = await call({ endpoint, method: 'GET' }, {}, vercelPost);
-  assert.equal(r.status, 200);
-  assert.equal((await r.json()).method, 'GET');
-});
-
-await test('Vercel uses fetch compatible with its IPv4 dispatcher', async () => {
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = () => { throw new Error('global fetch should not be used'); };
-  try {
-    const r = await call({ endpoint: `${base}/echo`, method: 'GET' }, {}, vercelPost);
-    assert.equal(r.status, 200);
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
+await test('Vercel rejects private destination before fetch', async () => {
+  const r = await call({ endpoint: 'http://127.0.0.1/echo' }, {}, vercelPost);
+  assert.equal(r.status, 403);
 });
 
 await test('missing endpoint -> 400', async () => {
@@ -182,9 +176,45 @@ await test('hreturn -> raw headers + body as octet-stream', async () => {
 });
 
 await test('unreachable host -> 502', async () => {
-  const r = await call({ endpoint: 'http://127.0.0.1:1/' });
+  const r = await call({ endpoint: `${base}/echo` }, {}, (request) =>
+    handleProxy(request, {}, undefined, () => { throw new Error('unreachable'); }));
   assert.equal(r.status, 502);
   assert.ok((await r.json()).error);
+});
+
+await test('private, local, and alternate-IP destinations are blocked', async () => {
+  for (const endpoint of [
+    'http://127.0.0.1/', 'http://0x7f000001/', 'http://10.0.0.1/',
+    'http://[::1]/', 'http://localhost/', 'http://service.internal/',
+  ]) {
+    assert.equal((await call({ endpoint })).status, 403, endpoint);
+  }
+  assert.equal(isPublicIPv4('8.8.8.8'), true);
+  assert.equal(isPublicIPv4('169.254.169.254'), false);
+  assert.equal(isPublicIPv4('172.16.0.1'), false);
+});
+
+await test('Node dispatcher rejects private DNS answers at connection time', async () => {
+  const originalLookup = dns.lookup;
+  dns.lookup = (_host, _options, callback) => callback(null, '127.0.0.1', 4);
+  try {
+    await assert.rejects(nodeFetch('http://rebind.example/', {
+      dispatcher: publicIPv4Dispatcher,
+      signal: AbortSignal.timeout(1000),
+    }), /fetch failed/);
+  } finally {
+    dns.lookup = originalLookup;
+  }
+});
+
+await test('destination allowlist matches exact hosts or subdomains', async () => {
+  process.env.PROXY_ALLOWED_HOSTS = 'api.example.com,*.allowed.example';
+  try {
+    assert.equal((await call({ endpoint: `${base}/echo` })).status, 200);
+    assert.equal((await call({ endpoint: 'https://evil.example.com/' })).status, 403);
+  } finally {
+    delete process.env.PROXY_ALLOWED_HOSTS;
+  }
 });
 
 await test('PROXY_SECRET enforced', async () => {
@@ -201,6 +231,31 @@ await test('OPTIONS preflight', async () => {
   const r = await handleProxy(new Request('http://localhost/api/proxy', { method: 'OPTIONS' }));
   assert.equal(r.status, 204);
   assert.equal(r.headers.get('access-control-allow-origin'), '*');
+});
+
+await test('Worker routes health and proxy methods', async () => {
+  const env = { PROXY_SECRET: 'worker-secret', CORS_ORIGIN: 'https://app.example.com' };
+  const health = await worker.fetch(new Request('https://cloud.thinklabs.pro/health'), env);
+  assert.equal(health.status, 200);
+  assert.deepEqual(await health.json(), { status: 'ok' });
+  assert.equal((await worker.fetch(new Request('https://cloud.thinklabs.pro/nope'), env)).status, 404);
+  assert.equal((await worker.fetch(new Request('https://cloud.thinklabs.pro/api/proxy'), env)).status, 405);
+  const preflight = await worker.fetch(new Request('https://cloud.thinklabs.pro/api/proxy', { method: 'OPTIONS' }), env);
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('access-control-allow-origin'), env.CORS_ORIGIN);
+});
+
+await test('Worker requires configured secret and authenticates POST', async () => {
+  const request = (key) => new Request('https://cloud.thinklabs.pro/api/proxy', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...(key ? { 'x-proxy-key': key } : {}) },
+    body: '{}',
+  });
+  assert.equal((await worker.fetch(request(), {})).status, 503);
+  assert.equal((await worker.fetch(request(), { PROXY_SECRET: 'worker-secret' })).status, 401);
+  const response = await worker.fetch(request('worker-secret'), { PROXY_SECRET: 'worker-secret' });
+  assert.equal(response.status, 400);
+  assert.deepEqual(await response.json(), { error: 'Endpoint is required' });
 });
 
 upstream.close();
